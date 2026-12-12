@@ -392,7 +392,10 @@ impl SplitWriter<'_> {
         while let Some((ln, line)) = input_iter.next() {
             let line = line?;
             last_ln = Some(ln);
-            if n <= ln + 1 {
+            // Line numbers are absolute. Once the requested line is behind
+            // the current position it can no longer be reached, unless
+            // `--suppress-matched` dropped the lines in between.
+            if n == ln + 1 || (self.options.suppress_matched && n < ln + 1) {
                 assert!(
                     self.options.suppress_matched
                         || input_iter.add_line_to_buffer(ln, line).is_none(),
@@ -917,5 +920,26 @@ mod tests {
         }
 
         assert!(input_splitter.next().is_none());
+    }
+
+    #[test]
+    fn line_number_before_current_position_is_out_of_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = dir.path().join("xx");
+        let options = CsplitOptions {
+            split_name: SplitName::new(Some(prefix.to_string_lossy().into_owned()), None, None)
+                .unwrap(),
+            keep_files: false,
+            quiet: true,
+            elide_empty_files: false,
+            suppress_matched: false,
+        };
+        // The regex consumes the last line, so the line number 2 is already
+        // behind the current position and cannot be reached anymore.
+        let input = io::Cursor::new(b"one\ntwo\nend\n".as_slice());
+        let err = csplit(&options, &["/^end$/", "2"], input).unwrap_err();
+        assert!(matches!(err, CsplitError::LineOutOfRange(_)));
+        // The splits created before the failure are removed.
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
     }
 }
